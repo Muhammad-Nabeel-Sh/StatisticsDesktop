@@ -1,0 +1,175 @@
+name: Installers
+
+# Builds the macOS and Linux installers on GitHub's runners. Run it by hand
+# (Actions → Installers → Run workflow), or let a pull request that changes the
+# installer build start it; each job uploads its installer and a
+# SHA-256 file as an artifact to attach to the GitHub release. The Windows
+# installer is built locally with scripts/build_engine_bundle.ps1.
+#
+# Each job bundles the locked R library (engine/r/r-lock.json) and a pinned,
+# checksum-verified Python from python-build-standalone, the same way the
+# Windows build does, then checks that R, Python and the engine reached the app.
+
+on:
+  workflow_dispatch:
+  # Also when a pull request changes how the installers are built.
+  pull_request:
+    paths:
+      - .github/workflows/installers.yml
+      - scripts/build_engine_bundle.sh
+      - scripts/build_r_bundle.sh
+      - scripts/relocate_r.sh
+      - scripts/linux_deb_depends.sh
+      - desktop/src-tauri/tauri.bundle.conf.json
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+            python: aarch64-apple-darwin
+            python_sha256: 4fc4f7f83df874d623ae6aa700d6024a10bc7c401ef35df8b1117778616ec420
+          - os: macos-15-intel
+            platform: macos-x64
+            python: x86_64-apple-darwin
+            python_sha256: 2a0d2817398655c545e0e1005f18b41c7909822a8638d8ccef03f10430cc220c
+          - os: ubuntu-24.04
+            platform: linux-x64
+            python: x86_64-unknown-linux-gnu
+            python_sha256: bfa2f9fe1691f14a98c37e206641058ad7116db117ac924fdcab744987107ad8
+    env:
+      # The CPython the engine is locked on (engine/requirements.lock), as a
+      # relocatable build: https://github.com/astral-sh/python-build-standalone/releases/tag/20261124
+      PYTHON_RELEASE: "20261124"
+      PYTHON_VERSION: "3.14.10"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Tauri system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+            patchelf libssl-dev libxdo-dev build-essential
+
+      - name: Read the locked R version
+        id: lock
+        shell: bash
+        run: |
+          echo "r_version=$(python3 -c "import json;print(json.load(open('engine/r/r-lock.json'))['r_version'])")" >> "$GITHUB_OUTPUT"
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ steps.lock.outputs.r_version }}
+          use-public-rspm: false
+
+      - name: System libraries for the R packages (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/sysreqs.R" <<'EOF'
+          lib <- Sys.getenv("R_LIBS")
+          install.packages("pak", lib = lib, repos = sprintf(
+            "https://r-lib.github.io/p/pak/stable/%s/%s/%s",
+            .Platform$pkgType, R.Version()$os, R.Version()$arch))
+          m <- paste(readLines("engine/r/manifest.json"), collapse = "\n")
+          need <- sub('.*"([^"]+)"$', "\\1",
+                      regmatches(m, gregexpr('"name"\\s*:\\s*"[^"]+"', m))[[1]])
+          library(pak, lib.loc = lib)
+          writeLines(pkg_sysreqs(need, sysreqs_platform = "ubuntu-24.04")$install_scripts, "sysreqs.sh")
+          EOF
+          mkdir -p "$RUNNER_TEMP/pak-lib"
+          R_LIBS="$RUNNER_TEMP/pak-lib" R_LIBS_USER="$RUNNER_TEMP/pak-lib" Rscript --vanilla "$RUNNER_TEMP/sysreqs.R"
+          sudo bash sysreqs.sh
+
+      - name: XQuartz (macOS)
+        # gdtools (Word/PowerPoint tables) links XQuartz's X11 libraries on macOS.
+        if: runner.os == 'macOS'
+        run: brew install --cask xquartz
+
+      - name: Bundle R and the locked packages
+        shell: bash
+        run: bash scripts/build_r_bundle.sh --r-home "$(R RHOME)" --platform "${{ matrix.platform }}"
+
+      - name: Install the JavaScript dependencies
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund --prefix frontend
+          npm ci --no-audit --no-fund --prefix desktop
+
+      - name: Stage Python and the engine, build the installer
+        shell: bash
+        run: |
+          name="cpython-${PYTHON_VERSION}+${PYTHON_RELEASE}-${{ matrix.python }}-install_only.tar.gz"
+          bash scripts/build_engine_bundle.sh --platform "${{ matrix.platform }}" \
+            --python-url "https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_RELEASE}/${name//+/%2B}" \
+            --python-sha256 "${{ matrix.python_sha256 }}"
+
+      - name: Collect the installer and its checksum
+        id: out
+        shell: bash
+        run: |
+          mkdir -p dist
+          find desktop/src-tauri/target/release/bundle -maxdepth 2 -type f \
+            \( -name '*.dmg' -o -name '*.deb' \) -exec cp {} dist/ \;
+          cd dist
+          ls -la
+          [ -n "$(ls)" ] || { echo "no installer was produced"; exit 1; }
+          for f in *; do shasum -a 256 "$f" > "$f.sha256"; done
+          cat *.sha256
+
+      - name: Install the .deb (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          echo "APP_RES=$(dirname "$(dirname "$(dpkg -L mishkah-stats | grep '/engine/main.py$' | head -1)")")" >> "$GITHUB_ENV"
+
+      - name: Find the app's resources (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: echo "APP_RES=$(ls -d "$PWD"/desktop/src-tauri/target/release/bundle/macos/*.app)/Contents/Resources" >> "$GITHUB_ENV"
+
+      - name: Start the bundled engine and R with the runner's R hidden
+        # The app must not depend on the R it was built from: move that R away,
+        # then check that the bundled R starts and has every locked package.
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then sudo mv /Library/Frameworks/R.framework /Library/Frameworks/R.framework.hidden
+          else sudo mv /opt/R /opt/R.hidden; fi
+          plat="${{ matrix.platform }}"
+          cd "$APP_RES/engine"
+          STATISTICS_R_HOME="$APP_RES/r/$plat" "$APP_RES/python/$plat/bin/python3" -I -c '
+          import sys; sys.path.insert(0, ".")
+          import analyzer, r_bridge
+          h = r_bridge.r_health()
+          print("R", h["r_version"], "at", h["rscript"], "-", len(h["installed_packages"]), "packages")
+          assert h["r_available"] and h["bundled"] and not h["missing_packages"], h
+          print("engine:", len(analyzer.list_tests()), "analyses")
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mishkah-stats-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error

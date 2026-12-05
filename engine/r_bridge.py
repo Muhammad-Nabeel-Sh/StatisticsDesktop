@@ -298,6 +298,9 @@ def _r_env() -> dict[str, str]:
     root = _bundle_root()
     if root is not None:
         env.setdefault("R_HOME", str(root))
+        # On macOS and Linux, Rscript starts ``$RHOME/bin/R``; without RHOME it uses
+        # the folder R was built for, which does not exist inside an installed app.
+        env.setdefault("RHOME", str(root))
         lib = root / "library"
         if lib.is_dir():
             env["R_LIBS_USER"] = str(lib)

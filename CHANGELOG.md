@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows
 every option of every analysis ([docs/RELEASE_DEFAULTS.md](docs/RELEASE_DEFAULTS.md));
 a change to a locked default is always listed under **Changed defaults**.
 
-## [Unreleased]
+## [0.9.0-beta.2] — 2026-12-05
 
 ### Changed
 
@@ -18,6 +18,16 @@ a change to a locked default is always listed under **Changed defaults**.
     `MISHKAH_ALLOWED_ORIGINS`; the old `STATSDESKTOP_*` names still work.
   - Exported R scripts set `options(mishkah.r_scripts = ...)`; scripts exported earlier still run.
   - The installer installs Mishkah Stats as a new program; uninstall Statistics Desktop afterwards.
+
+### Added
+
+- Build scripts and a GitHub workflow for macOS (Apple silicon and Intel) and Linux (Ubuntu 24.04 `.deb`)
+  installers. The bundled R is made relocatable, and the `.deb` declares the system libraries R and
+  Python need.
+
+### Fixed
+
+- Installers include only the R runtime for their own platform, not every folder under `engine/r`.
 
 ## [0.9.0-beta.1] — 2026-12-04
 

@@ -46,7 +46,9 @@ if [[ -d "$TARGET" ]]; then rm -rf "$TARGET"; fi
 mkdir -p "$TARGET"
 
 echo "Copying R runtime -> $TARGET"
-cp -R "$R_HOME_SRC"/. "$TARGET"/
+# -L: copy what symbolic links point to (macOS's R.framework is full of them),
+# because Tauri's resource copy skips links without a warning.
+cp -RL "$R_HOME_SRC"/. "$TARGET"/
 
 for d in doc tests html po; do
   [[ -d "$TARGET/$d" ]] && rm -rf "$TARGET/$d"
@@ -59,6 +61,25 @@ echo "Installing packages from the CRAN snapshot ($MODE lock)..."
 if [[ "$MODE" == "write" ]]; then
   python3 "$REPO_ROOT/scripts/sync_r_manifest.py"
 fi
+
+# Installed packages can bring their own symbolic links; Tauri would leave them
+# out of the installer. Replace each with a copy of what it points to (a link
+# inside a copied folder is copied again, so repeat until none are left).
+while links="$(find "$TARGET" -type l)"; [[ -n "$links" ]]; do
+  while IFS= read -r l; do
+    if [[ -e "$l" ]]; then
+      echo "  replacing link with a copy: ${l#$TARGET/} -> $(readlink "$l")"
+      cp -RL "$l" "$l.copy" && rm "$l" && mv "$l.copy" "$l"
+    else
+      echo "  removing broken link: ${l#$TARGET/} -> $(readlink "$l")"
+      rm "$l"
+    fi
+  done <<<"$links"
+done
+
+# Make the copy run from inside the app bundle (bin/R, and on macOS the
+# libraries' install names); fails if any path to the original is left.
+bash "$REPO_ROOT/scripts/relocate_r.sh" "$TARGET" "$R_HOME_SRC"
 
 BUILT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 read -r R_VERSION SNAPSHOT < <(python3 -c "import json,sys;l=json.load(open(sys.argv[1]));print(l['r_version'],l['snapshot'])" "$LOCK")

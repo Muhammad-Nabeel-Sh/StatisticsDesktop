@@ -106,11 +106,48 @@ resource folders next to the app binary:
 ./scripts/build_r_bundle.ps1 -RHome "C:\Program Files\R\R-4.6.1"
 
 # 2. Python + engine staging, then the installer (tauri build with the
-#    release resources overlay desktop/src-tauri/tauri.bundle.conf.json)
+#    release resources overlay desktop/src-tauri/tauri.bundle.conf.json, and a
+#    generated tauri.r-resources.conf.json that maps only engine/r/<platform>)
 ./scripts/build_engine_bundle.ps1 `
     -PythonUrl   <...-x86_64-pc-windows-msvc-install_only.tar.gz URL> `
     -PythonSha256 <its published sha256>
 ```
+
+### macOS and Linux installers
+
+The **Installers** workflow (`.github/workflows/installers.yml`, run by hand from
+the Actions tab, and on pull requests that change the installer build) builds them on GitHub's runners: a `.dmg` for Apple silicon
+(`macos-arm64`) and for Intel Macs (`macos-x64`), and a `.deb` for Ubuntu 24.04
+(`linux-x64`). Each job uploads the installer and its SHA-256 as an artifact.
+Before uploading, it hides the runner's own R and checks that the bundled R starts
+and has every locked package.
+
+To build on your own Mac or Ubuntu machine instead, install the locked R version
+(`engine/r/r-lock.json`), plus XQuartz on macOS, and then run:
+
+```sh
+scripts/build_r_bundle.sh --r-home "$(R RHOME)"          # copies R, installs the locked packages, makes it relocatable
+scripts/build_engine_bundle.sh \
+    --python-url    <...-aarch64-apple-darwin-install_only.tar.gz URL> \
+    --python-sha256 <its published sha256>
+```
+
+What differs from Windows:
+
+- **R is made relocatable** (`scripts/relocate_r.sh`). `bin/R` works out its home
+  from its own location. On macOS, every file that links R's libraries is pointed
+  at `@rpath` and signed again (ad hoc). The engine sets `RHOME` so that `Rscript`
+  starts the bundled R. The build fails if any path to the original R is left.
+- **The `.deb` declares the system libraries** that the bundled R and Python load
+  (`scripts/linux_deb_depends.sh`, found with `ldd` and `dpkg -S`). R packages
+  come from Posit's binaries for one Ubuntu release, so the `.deb` is for
+  Ubuntu 24.04.
+- **macOS users need [XQuartz](https://www.xquartz.org/)** for Word and PowerPoint
+  table export (gdtools links its X11 libraries).
+- **The app is not notarized.** Without an Apple Developer ID, macOS says the
+  app is from an unidentified developer; users open it once with right-click →
+  Open. Set `APPLE_CERTIFICATE`, `APPLE_SIGNING_IDENTITY` and the notarization
+  variables that Tauri documents to sign and notarize it.
 
 A full interpreter is shipped instead of a frozen executable because the script
 runner starts user code with `sys.executable`. At launch the shell

@@ -51,3 +51,36 @@ def test_bundle_script_stages_shared_manifest():
     script = (REPO / "scripts" / "build_engine_bundle.ps1").read_text(encoding="utf-8")
     assert "shared/summary_tests.json" in script
     assert "list_tests()" in script  # smoke test exercises the /api/tests path
+
+
+def test_r_env_names_the_bundled_runtime_for_rscript(monkeypatch, tmp_path):
+    """On macOS and Linux, Rscript runs $RHOME/bin/R; an installed app's R lives
+    somewhere other than where it was built, so RHOME must point at it."""
+    home = tmp_path / "r"
+    home.mkdir()
+    monkeypatch.setenv("STATISTICS_R_HOME", str(home))
+    monkeypatch.delenv("RHOME", raising=False)
+    env = r_bridge._r_env()
+    assert env["RHOME"] == str(home) and env["R_HOME"] == str(home)
+
+
+def test_unix_bundle_script_matches_windows():
+    script = (REPO / "scripts" / "build_engine_bundle.sh").read_text(encoding="utf-8")
+    assert "shared/summary_tests.json" in script
+    assert "list_tests()" in script
+    assert "tauri.bundle.conf.json" in script
+    assert "tauri.r-resources.conf.json" in script
+
+
+def test_installers_bundle_only_the_platforms_r():
+    """Mapping all of engine/r ships every folder in it (another platform, an old
+    copy kept while rebuilding); with two R copies the MSI passed WiX's limit of
+    65,535 files. The build scripts map engine/r/<platform> instead."""
+    tauri = REPO / "desktop" / "src-tauri"
+    for conf in ("tauri.conf.json", "tauri.bundle.conf.json"):
+        resources = json.loads((tauri / conf).read_text(encoding="utf-8")).get("bundle", {}).get("resources", {})
+        assert "../../engine/r" not in resources, conf
+    for name in ("build_engine_bundle.ps1", "build_engine_bundle.sh"):
+        script = (REPO / "scripts" / name).read_text(encoding="utf-8")
+        assert "tauri.r-resources.conf.json" in script, name
+        assert "../../engine/r/licenses" in script and "../../engine/r/manifest.json" in script, name

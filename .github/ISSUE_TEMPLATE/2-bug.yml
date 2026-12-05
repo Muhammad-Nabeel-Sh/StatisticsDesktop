@@ -24,8 +24,8 @@ body:
     id: version
     attributes:
       label: Version
-      description: Shown in the provenance line under any result ("Mishkah Stats 0.9.0-beta.1 ...").
-      placeholder: "0.9.0-beta.1"
+      description: Shown in the provenance line under any result ("Mishkah Stats 0.9.0-beta.2 ...").
+      placeholder: "0.9.0-beta.2"
     validations:
       required: true
   - type: dropdown

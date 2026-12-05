@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-APP_VERSION = "0.9.0-beta.1"
+APP_VERSION = "0.9.0-beta.2"
 
 ENGINE_DIR = Path(__file__).resolve().parent
 _PY_PACKAGES = ("numpy", "scipy", "pandas", "statsmodels", "scikit-learn", "duckdb")

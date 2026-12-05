@@ -11,8 +11,9 @@
       engine/              the engine sources and data (no .venv, tests, R
                            runtime, caches or local DuckDB files)
 
-    desktop/src-tauri/tauri.bundle.conf.json maps these (plus engine/r) into
-    the installer's resource directory, where the Tauri shell finds them
+    desktop/src-tauri/tauri.bundle.conf.json maps these, and the generated
+    tauri.r-resources.conf.json maps engine/r/<platform>, into the
+    installer's resource directory, where the Tauri shell finds them
     (lib.rs::engine_layout). A full interpreter is shipped, not a frozen exe,
     because the script runner launches user code with sys.executable.
 
@@ -114,9 +115,21 @@ try {
 # ── 4. Installer ──────────────────────────────────────────────────────────
 if (-not $SkipInstaller) {
     Write-Host "==> Building installer"
+    # Only this platform's R goes in: anything else under engine/r (another
+    # platform, an old copy kept while rebuilding) would ship too, and an MSI
+    # holds at most 65,535 files.
+    $rResources = [ordered]@{
+        ("../../engine/r/" + $Platform) = "r/" + $Platform
+        "../../engine/r/licenses"      = "r/licenses"
+        "../../engine/r/manifest.json" = "r/manifest.json"
+        "../../engine/r/r-lock.json"   = "r/r-lock.json"
+    }
+    # Without a byte-order mark, which Windows PowerShell's utf8 would add.
+    [IO.File]::WriteAllText((Join-Path $tauriDir "tauri.r-resources.conf.json"),
+        (@{ bundle = @{ resources = $rResources } } | ConvertTo-Json -Depth 5))
     Push-Location (Join-Path $repoRoot "desktop")
     try {
-        npm run tauri -- build --config src-tauri/tauri.bundle.conf.json
+        npm run tauri -- build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.r-resources.conf.json
         if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
     } finally { Pop-Location }
     # The installer is made from the resources staged next to the release binary:

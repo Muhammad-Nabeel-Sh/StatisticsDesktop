@@ -1,6 +1,6 @@
 # Mishkah Stats
 
-> **Public beta (0.9.0-beta.1).** Every analysis shows how well it is checked; please
+> **Public beta (0.9.0-beta.2).** Every analysis shows how well it is checked; please
 > report any result that differs from another package or a textbook — see
 > [CONTRIBUTING.md](CONTRIBUTING.md).
 
